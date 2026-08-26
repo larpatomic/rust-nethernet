@@ -1,0 +1,27 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+.auth_cache.json
+*.auth_cache.json
+auth-cache.json
+token-cache.json
+tokens.json
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Local logs and captures
+*.log
+*.pcap
+*.pcapng
+
