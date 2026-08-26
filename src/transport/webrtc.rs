@@ -5,7 +5,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
@@ -19,7 +19,7 @@ use webrtc::{
     peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
         RTCIceCandidateInit, RTCIceServer, RTCPeerConnectionIceEvent, RTCPeerConnectionState,
-        RTCSessionDescription,
+        RTCSessionDescription, StatsSelector,
     },
 };
 
@@ -124,7 +124,11 @@ struct SharedState {
 }
 
 impl SharedState {
-    async fn attach(self: &Arc<Self>, channel: Arc<dyn DataChannel>) -> Result<()> {
+    async fn attach(
+        self: &Arc<Self>,
+        channel: Arc<dyn DataChannel>,
+        locally_created: bool,
+    ) -> Result<()> {
         let label = channel
             .label()
             .await
@@ -146,19 +150,24 @@ impl SharedState {
             .max_retransmits()
             .await
             .map_err(|error| transport_error("read data-channel retransmits", error))?;
-        match reliability {
-            ChannelReliability::Reliable if !ordered || max_retransmits.is_some() => {
-                return Err(NetherNetError::Protocol(
-                    "ReliableDataChannel is not ordered and fully reliable".to_owned(),
-                ));
-            }
-            ChannelReliability::Unreliable if ordered || max_retransmits != Some(0) => {
-                return Err(NetherNetError::Protocol(
-                    "UnreliableDataChannel must be unordered with zero retransmits".to_owned(),
-                ));
-            }
-            _ => {}
-        }
+        let max_packet_life_time = channel
+            .max_packet_life_time()
+            .await
+            .map_err(|error| transport_error("read data-channel lifetime", error))?;
+        tracing::debug!(
+            label,
+            ordered,
+            ?max_retransmits,
+            ?max_packet_life_time,
+            "attaching WebRTC data channel"
+        );
+        validate_channel_settings(
+            reliability,
+            ordered,
+            max_retransmits,
+            max_packet_life_time,
+            locally_created,
+        )?;
 
         {
             let mut channels = self.channels.write().await;
@@ -240,11 +249,42 @@ impl SharedState {
 
     fn fail(&self, error: impl Into<String>) {
         let error = error.into();
+        tracing::warn!(%error, "WebRTC transport task failed");
         let _ = self.event_tx.send(TransportEvent::Error(error));
         if !self.readiness_tx.borrow().is_ready() {
             self.set_connection_state(TransportConnectionState::Failed);
         }
     }
+}
+
+fn validate_channel_settings(
+    reliability: ChannelReliability,
+    ordered: bool,
+    max_retransmits: Option<u16>,
+    max_packet_life_time: Option<u16>,
+    locally_created: bool,
+) -> Result<()> {
+    if reliability == ChannelReliability::Reliable
+        && (!ordered || max_retransmits.is_some() || max_packet_life_time.is_some())
+    {
+        return Err(NetherNetError::Protocol(
+            "ReliableDataChannel is not ordered and fully reliable".to_owned(),
+        ));
+    }
+
+    // rtc 0.20 exposes `None` for both partial-reliability fields on remotely
+    // accepted DCEP channels. The unordered bit is preserved, so validate every
+    // field locally and the strongest observable property for remote channels.
+    if reliability == ChannelReliability::Unreliable
+        && (ordered
+            || max_packet_life_time.is_some()
+            || (locally_created && max_retransmits != Some(0)))
+    {
+        return Err(NetherNetError::Protocol(
+            "UnreliableDataChannel must be unordered with zero retransmits".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 struct Handler {
@@ -286,7 +326,7 @@ impl PeerConnectionEventHandler for Handler {
     }
 
     async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
-        if let Err(error) = self.state.attach(channel).await {
+        if let Err(error) = self.state.attach(channel, false).await {
             self.state.fail(error.to_string());
         }
     }
@@ -320,7 +360,7 @@ impl WebRtcTransport {
             .create_data_channel(RELIABLE_CHANNEL_LABEL, Some(RTCDataChannelInit::default()))
             .await
             .map_err(|error| transport_error("create reliable data channel", error))?;
-        transport.state.attach(reliable).await?;
+        transport.state.attach(reliable, true).await?;
 
         let unreliable = transport
             .peer_connection
@@ -334,21 +374,19 @@ impl WebRtcTransport {
             )
             .await
             .map_err(|error| transport_error("create unreliable data channel", error))?;
-        transport.state.attach(unreliable).await?;
+        transport.state.attach(unreliable, true).await?;
 
         let offer = transport
             .peer_connection
             .create_offer(None)
             .await
             .map_err(|error| transport_error("create SDP offer", error))?;
-        let offer_sdp = sdp::normalize_bedrock_offer(&offer.sdp, connection_id)?;
-        let local_offer = RTCSessionDescription::offer(offer_sdp.clone())
-            .map_err(|error| transport_error("parse normalized SDP offer", error))?;
         transport
             .peer_connection
-            .set_local_description(local_offer)
+            .set_local_description(offer.clone())
             .await
             .map_err(|error| transport_error("set local SDP offer", error))?;
+        let offer_sdp = sdp::normalize_bedrock_offer(&offer.sdp, connection_id)?;
         signaling
             .send(Message::Offer {
                 connection_id,
@@ -447,7 +485,7 @@ impl WebRtcTransport {
                 PeerConnectionBuilder::new()
                     .with_configuration(configuration)
                     .with_handler(handler)
-                    .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
+                    .with_udp_addrs(config.udp_bind_addresses.clone())
                     .with_sctp_receive_buffer_size(receive_buffer_size)
                     .with_data_channel_send_buffer_limit(send_buffer_limit)
                     .build(),
@@ -560,6 +598,23 @@ impl WebRtcTransport {
 
     pub fn state(&self) -> TransportConnectionState {
         self.state.readiness_tx.borrow().connection
+    }
+
+    /// Returns the most recent nominated ICE-pair RTT measured by STUN.
+    pub async fn round_trip_time(&self) -> Option<Duration> {
+        let report = self
+            .peer_connection
+            .get_stats(Instant::now(), StatsSelector::None)
+            .await;
+        report
+            .candidate_pairs()
+            .filter(|pair| {
+                pair.nominated
+                    && pair.current_round_trip_time.is_finite()
+                    && pair.current_round_trip_time >= 0.0
+            })
+            .filter_map(|pair| Duration::try_from_secs_f64(pair.current_round_trip_time).ok())
+            .min()
     }
 
     pub async fn close(&self) -> Result<()> {
@@ -709,6 +764,44 @@ fn transport_error(context: &str, error: impl std::fmt::Display) -> NetherNetErr
 mod tests {
     use super::*;
 
+    struct MemorySignaling {
+        sender: mpsc::Sender<Message>,
+        receiver: Mutex<mpsc::Receiver<Message>>,
+    }
+
+    #[async_trait]
+    impl SignalingChannel for MemorySignaling {
+        async fn send(&self, message: Message) -> Result<()> {
+            self.sender
+                .send(message)
+                .await
+                .map_err(|_| NetherNetError::TaskEnded)
+        }
+
+        async fn receive(&self) -> Result<Option<Message>> {
+            Ok(self.receiver.lock().await.recv().await)
+        }
+
+        async fn close(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn memory_signaling_pair() -> (Arc<MemorySignaling>, Arc<MemorySignaling>) {
+        let (left_tx, left_rx) = mpsc::channel(128);
+        let (right_tx, right_rx) = mpsc::channel(128);
+        (
+            Arc::new(MemorySignaling {
+                sender: left_tx,
+                receiver: Mutex::new(right_rx),
+            }),
+            Arc::new(MemorySignaling {
+                sender: right_tx,
+                receiver: Mutex::new(left_rx),
+            }),
+        )
+    }
+
     #[test]
     fn transport_is_send_sync_static() {
         fn assert_bounds<T: Send + Sync + 'static>() {}
@@ -734,5 +827,49 @@ mod tests {
         assert_eq!(raw.sdp_mid.as_deref(), Some("0"));
         let encoded = serde_json::to_string(&raw).unwrap();
         assert_eq!(candidate_init(&encoded).unwrap(), raw);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn loopback_peers_negotiate_both_channels() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter("rust_nethernet=trace")
+            .with_test_writer()
+            .try_init();
+        let (dial_signaling, answer_signaling) = memory_signaling_pair();
+        let config = NetherNetConfig {
+            ice_servers: Vec::new(),
+            udp_bind_addresses: vec!["127.0.0.1:0".to_owned()],
+            connect_timeout: Duration::from_secs(15),
+            ..NetherNetConfig::default()
+        };
+
+        let dial = WebRtcTransport::dial(&config, dial_signaling);
+        let answer = async {
+            let offer = answer_signaling
+                .receive()
+                .await?
+                .ok_or(NetherNetError::TaskEnded)?;
+            WebRtcTransport::answer(&config, answer_signaling, offer).await
+        };
+        let (dialed, answered) = tokio::join!(dial, answer);
+        let dialed = dialed.unwrap();
+        let answered = answered.unwrap();
+
+        let expected = Bytes::from_static(&[0, 1, 2, 3]);
+        dialed
+            .send(ChannelReliability::Reliable, expected.clone())
+            .await
+            .unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(5), answered.receive())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(received.reliability, ChannelReliability::Reliable);
+        assert_eq!(received.payload, expected);
+
+        let (left_close, right_close) = tokio::join!(dialed.close(), answered.close());
+        left_close.unwrap();
+        right_close.unwrap();
     }
 }

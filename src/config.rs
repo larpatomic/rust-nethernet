@@ -73,6 +73,7 @@ pub struct NetherNetConfig {
     pub ping_interval: Duration,
     pub mtu: usize,
     pub max_message_size: usize,
+    pub udp_bind_addresses: Vec<String>,
     pub signaling_endpoint: Option<Url>,
     pub realms_endpoint: Url,
     pub auth_cache_path: PathBuf,
@@ -89,6 +90,7 @@ impl Default for NetherNetConfig {
             ping_interval: Duration::from_secs(5),
             mtu: 10_000,
             max_message_size: 2_560_000,
+            udp_bind_addresses: vec!["0.0.0.0:0".to_owned()],
             signaling_endpoint: None,
             realms_endpoint: Url::parse("https://pocket.realms.minecraft.net/")
                 .expect("the built-in Realms URL is valid"),
@@ -133,6 +135,16 @@ impl NetherNetConfig {
         if self.ice_servers.iter().any(|server| server.urls.is_empty()) {
             return Err(NetherNetError::InvalidConfig(
                 "each ICE server must contain at least one URL".to_owned(),
+            ));
+        }
+        if self.udp_bind_addresses.is_empty()
+            || self
+                .udp_bind_addresses
+                .iter()
+                .any(|address| address.trim().is_empty())
+        {
+            return Err(NetherNetError::InvalidConfig(
+                "at least one non-empty UDP bind address is required".to_owned(),
             ));
         }
         Ok(())

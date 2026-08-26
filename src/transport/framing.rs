@@ -56,6 +56,12 @@ impl BedrockFragmenter {
         })
     }
 
+    /// Maximum packet bytes carried by one SCTP message, excluding the
+    /// countdown byte.
+    pub const fn segment_payload(&self) -> usize {
+        self.segment_payload
+    }
+
     /// Returns one or more complete SCTP messages, each prefixed by the number
     /// of fragments still promised after it.
     pub fn fragment(&self, packet: &Bytes) -> Result<Vec<Bytes>> {
