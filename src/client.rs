@@ -7,7 +7,7 @@ use url::Url;
 use crate::{
     NetherNetConfig, Result,
     session::NetherNetSession,
-    signaling::{SignalingChannel, websocket::WebSocketSignaling},
+    signaling::{SignalingChannel, json_rpc::JsonRpcSignaling, websocket::WebSocketSignaling},
     transport::WebRtcTransport,
 };
 
@@ -70,6 +70,33 @@ impl NetherNetClient {
             .await?;
         let mut config = self.config.clone();
         config.ice_servers = credentials.ice_servers();
+        let transport = WebRtcTransport::dial(&config, Arc::new(signaling)).await?;
+        NetherNetSession::new(transport, &config)
+    }
+
+    /// Connects through Minecraft services' JSON-RPC signaling endpoint.
+    ///
+    /// `authorization` is a Bedrock services `MCToken`; it is never retained.
+    pub async fn connect_json_rpc(
+        &self,
+        endpoint: Url,
+        local_network_id: &str,
+        remote_network_id: &str,
+        authorization: &str,
+    ) -> Result<NetherNetSession> {
+        let signaling = JsonRpcSignaling::connect(
+            endpoint,
+            authorization,
+            local_network_id,
+            remote_network_id,
+            self.config.signaling_timeout,
+        )
+        .await?;
+        let credentials = signaling
+            .receive_credentials(self.config.signaling_timeout)
+            .await?;
+        let mut config = self.config.clone();
+        config.ice_servers = credentials.ice_servers().to_vec();
         let transport = WebRtcTransport::dial(&config, Arc::new(signaling)).await?;
         NetherNetSession::new(transport, &config)
     }

@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use crate::{NetherNetError, Result};
 
 pub mod candidate;
+pub mod json_rpc;
 pub mod sdp;
 pub mod websocket;
 

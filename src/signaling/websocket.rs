@@ -39,11 +39,21 @@ struct RelayEnvelope {
 }
 
 /// Short-lived TURN credential returned by Minecraft's signaling relay.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct RelayCredentials {
     pub username: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for RelayCredentials {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RelayCredentials")
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 impl RelayCredentials {
