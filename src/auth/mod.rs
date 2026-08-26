@@ -126,6 +126,19 @@ pub struct XboxAuthorization {
 }
 
 impl XboxAuthorization {
+    /// Constructs an authorization obtained by another compatible token store.
+    pub fn new(
+        user_hash: impl Into<String>,
+        token: impl Into<String>,
+        expires_at_unix: i64,
+    ) -> Self {
+        Self {
+            user_hash: user_hash.into(),
+            token: token.into(),
+            expires_at: expires_at_unix,
+        }
+    }
+
     pub fn user_hash(&self) -> &str {
         &self.user_hash
     }
