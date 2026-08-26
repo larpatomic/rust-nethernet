@@ -87,8 +87,8 @@ impl Default for NetherNetConfig {
             signaling_timeout: Duration::from_secs(20),
             idle_timeout: Duration::from_secs(60),
             ping_interval: Duration::from_secs(5),
-            mtu: 1_200,
-            max_message_size: 4 * 1024 * 1024,
+            mtu: 10_000,
+            max_message_size: 2_560_000,
             signaling_endpoint: None,
             realms_endpoint: Url::parse("https://pocket.realms.minecraft.net/")
                 .expect("the built-in Realms URL is valid"),
@@ -101,7 +101,7 @@ impl Default for NetherNetConfig {
 impl NetherNetConfig {
     /// Validates limits before any network resources are allocated.
     pub fn validate(&self) -> Result<()> {
-        const HEADER_LEN: usize = 7;
+        const HEADER_LEN: usize = 1;
 
         if self.mtu <= HEADER_LEN {
             return Err(NetherNetError::InvalidConfig(format!(
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn rejects_mtu_smaller_than_header() {
         let mut config = NetherNetConfig::default();
-        config.mtu = 7;
+        config.mtu = 1;
         assert!(matches!(
             config.validate(),
             Err(NetherNetError::InvalidConfig(_))
