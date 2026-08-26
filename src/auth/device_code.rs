@@ -49,11 +49,13 @@ pub(super) async fn acquire_oauth_token(
     cached: Option<&OAuthToken>,
 ) -> Result<OAuthToken> {
     if let Some(token) = cached {
-        if token.valid()? {
+        let belongs_to_client =
+            token.client_id == config.client_id && token.scopes == config.scopes;
+        if token.valid_for(config)? {
             tracing::debug!("using cached Microsoft access token");
             return Ok(token.clone());
         }
-        if token.refresh_token.is_some() {
+        if belongs_to_client && token.refresh_token.is_some() {
             match refresh(client, config, token).await {
                 Ok(refreshed) => return Ok(refreshed),
                 Err(error) => tracing::debug!(%error, "Microsoft refresh token was rejected"),
@@ -115,7 +117,7 @@ async fn refresh(client: &Client, config: &AuthConfig, cached: &OAuthToken) -> R
         return Err(auth_error("Microsoft token refresh", status, &detail));
     }
     let wire: OAuthTokenResponse = response.json().await?;
-    into_token(wire, cached.refresh_token.clone())
+    into_token(wire, cached.refresh_token.clone(), config)
 }
 
 async fn poll(
@@ -146,7 +148,7 @@ async fn poll(
             .await?;
         if response.status().is_success() {
             let wire: OAuthTokenResponse = response.json().await?;
-            return into_token(wire, None);
+            return into_token(wire, None, config);
         }
 
         let status = response.status();
@@ -174,11 +176,17 @@ async fn poll(
     }
 }
 
-fn into_token(wire: OAuthTokenResponse, old_refresh: Option<String>) -> Result<OAuthToken> {
+fn into_token(
+    wire: OAuthTokenResponse,
+    old_refresh: Option<String>,
+    config: &AuthConfig,
+) -> Result<OAuthToken> {
     let expires_in = i64::try_from(wire.expires_in).map_err(|_| {
         NetherNetError::Authentication("Microsoft token lifetime does not fit i64".to_owned())
     })?;
     Ok(OAuthToken {
+        client_id: config.client_id.clone(),
+        scopes: config.scopes.clone(),
         access_token: wire.access_token,
         refresh_token: wire.refresh_token.or(old_refresh),
         token_type: wire.token_type,
@@ -223,6 +231,8 @@ mod tests {
         let config = test_config(&server, directory.path().join("cache.json"));
         let auth = PrismarineAuth::new(config.clone()).unwrap();
         let cached = OAuthToken {
+            client_id: config.client_id.clone(),
+            scopes: config.scopes.clone(),
             access_token: "expired".to_owned(),
             refresh_token: Some("refresh-secret".to_owned()),
             token_type: "Bearer".to_owned(),

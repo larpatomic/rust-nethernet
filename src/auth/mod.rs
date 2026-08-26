@@ -244,6 +244,10 @@ impl AuthFlow for PrismarineAuth {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct OAuthToken {
+    #[serde(default)]
+    client_id: String,
+    #[serde(default)]
+    scopes: Vec<String>,
     access_token: String,
     refresh_token: Option<String>,
     token_type: String,
@@ -252,8 +256,10 @@ struct OAuthToken {
 }
 
 impl OAuthToken {
-    fn valid(&self) -> Result<bool> {
-        Ok(self.expires_at.saturating_sub(unix_now()?) > EXPIRY_MARGIN_SECONDS)
+    fn valid_for(&self, config: &AuthConfig) -> Result<bool> {
+        Ok(self.client_id == config.client_id
+            && self.scopes == config.scopes
+            && self.expires_at.saturating_sub(unix_now()?) > EXPIRY_MARGIN_SECONDS)
     }
 }
 
@@ -422,6 +428,8 @@ mod tests {
         let cache_path = directory.path().join("auth.json");
         AuthCache {
             oauth: Some(OAuthToken {
+                client_id: "test-client".to_owned(),
+                scopes: DEFAULT_SCOPES.iter().map(ToString::to_string).collect(),
                 access_token: "oauth-access".to_owned(),
                 refresh_token: Some("refresh-secret".to_owned()),
                 token_type: "Bearer".to_owned(),

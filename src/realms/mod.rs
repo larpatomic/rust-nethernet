@@ -148,16 +148,18 @@ impl RealmsClient {
                 .header("Client-Version", &self.client_version)
                 .header(reqwest::header::ACCEPT, "application/json")
                 .send()
-                .await?;
+                .await
+                .map_err(|error| realms_transport_error(&method, &error))?;
             let status = response.status();
             if status.is_success() {
-                return read_limited(response, MAX_SUCCESS_BODY).await;
+                return read_limited(response, MAX_SUCCESS_BODY, &method).await;
             }
 
             let retryable = status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS;
-            let detail = String::from_utf8_lossy(&read_limited(response, MAX_ERROR_BODY).await?)
-                .trim()
-                .to_owned();
+            let detail =
+                String::from_utf8_lossy(&read_limited(response, MAX_ERROR_BODY, &method).await?)
+                    .trim()
+                    .to_owned();
             if retryable && attempt < self.max_retries {
                 let factor = 1_u32.checked_shl(u32::from(attempt)).unwrap_or(u32::MAX);
                 let delay = self.retry_delay.saturating_mul(factor);
@@ -171,14 +173,14 @@ impl RealmsClient {
                 format!(": {detail}")
             };
             return Err(NetherNetError::Realms(format!(
-                "{method} {url} failed with HTTP {status}{suffix}"
+                "{method} Realms request failed with HTTP {status}{suffix}"
             )));
         }
         Err(NetherNetError::TaskEnded)
     }
 }
 
-async fn read_limited(response: reqwest::Response, limit: usize) -> Result<Bytes> {
+async fn read_limited(response: reqwest::Response, limit: usize, method: &Method) -> Result<Bytes> {
     if response
         .content_length()
         .is_some_and(|length| length > u64::try_from(limit).unwrap_or(u64::MAX))
@@ -190,7 +192,7 @@ async fn read_limited(response: reqwest::Response, limit: usize) -> Result<Bytes
     let mut stream = response.bytes_stream();
     let mut body = BytesMut::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
+        let chunk = chunk.map_err(|error| realms_transport_error(method, &error))?;
         let new_length = body.len().checked_add(chunk.len()).ok_or_else(|| {
             NetherNetError::Realms("Realms response length overflowed".to_owned())
         })?;
@@ -202,6 +204,19 @@ async fn read_limited(response: reqwest::Response, limit: usize) -> Result<Bytes
         body.extend_from_slice(&chunk);
     }
     Ok(body.freeze())
+}
+
+fn realms_transport_error(method: &Method, error: &reqwest::Error) -> NetherNetError {
+    let kind = if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connection failure"
+    } else if error.is_decode() {
+        "decode failure"
+    } else {
+        "transport failure"
+    };
+    NetherNetError::Realms(format!("{method} Realms request failed: {kind}"))
 }
 
 #[cfg(test)]
@@ -271,5 +286,24 @@ mod tests {
                 port: 19_132
             }
         );
+    }
+
+    #[tokio::test]
+    async fn request_errors_do_not_expose_invite_codes() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/worlds/v1/link/SECRET123"))
+            .respond_with(ResponseTemplate::new(404).set_body_string("invite not found"))
+            .mount(&server)
+            .await;
+        let config = NetherNetConfig {
+            realms_endpoint: Url::parse(&format!("{}/", server.uri())).unwrap(),
+            ..NetherNetConfig::default()
+        };
+        let client = RealmsClient::new(&config, Arc::new(StaticAuth)).unwrap();
+
+        let error = client.resolve_invite("SECRET123").await.unwrap_err();
+        assert!(!error.to_string().contains("SECRET123"));
+        assert!(error.to_string().contains("invite not found"));
     }
 }
