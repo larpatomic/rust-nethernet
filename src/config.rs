@@ -150,8 +150,10 @@ mod tests {
 
     #[test]
     fn rejects_mtu_smaller_than_header() {
-        let mut config = NetherNetConfig::default();
-        config.mtu = 1;
+        let config = NetherNetConfig {
+            mtu: 1,
+            ..NetherNetConfig::default()
+        };
         assert!(matches!(
             config.validate(),
             Err(NetherNetError::InvalidConfig(_))

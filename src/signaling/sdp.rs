@@ -55,7 +55,7 @@ pub fn normalize(sdp: &str) -> Result<String> {
     Ok(format!("{}\r\n", lines.join("\r\n")))
 }
 
-/// Applies the origin shape expected by Bedrock's NetherNet implementation.
+/// Applies the origin shape expected by Bedrock's `NetherNet` implementation.
 pub fn normalize_bedrock_offer(sdp: &str, session_id: u64) -> Result<String> {
     let normalized = normalize(sdp)?;
     let replacement = format!("o=- {session_id} 2 IN IP4 127.0.0.1");

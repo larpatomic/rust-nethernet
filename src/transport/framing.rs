@@ -1,4 +1,4 @@
-//! NetherNet SCTP message fragmentation and bounded reassembly.
+//! `NetherNet` SCTP message fragmentation and bounded reassembly.
 
 use std::collections::HashMap;
 
@@ -6,7 +6,7 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use crate::{NetherNetError, Result};
 
-/// Bedrock's maximum payload in one NetherNet SCTP message.
+/// Bedrock's maximum payload in one `NetherNet` SCTP message.
 pub const BEDROCK_SEGMENT_PAYLOAD: usize = 10_000;
 /// A one-byte remaining-segment counter permits at most 256 segments.
 pub const MAX_BEDROCK_SEGMENTS: usize = 256;
@@ -18,7 +18,7 @@ pub const FLAG_FRAGMENT: u16 = 0x0002;
 /// Optional extended-frame flag indicating the last fragment.
 pub const FLAG_FINAL_FRAGMENT: u16 = 0x0004;
 
-/// Splits packets using the countdown framing understood by Bedrock NetherNet.
+/// Splits packets using the countdown framing understood by Bedrock `NetherNet`.
 #[derive(Clone, Debug)]
 pub struct BedrockFragmenter {
     segment_payload: usize,
@@ -58,7 +58,7 @@ impl BedrockFragmenter {
 
     /// Returns one or more complete SCTP messages, each prefixed by the number
     /// of fragments still promised after it.
-    pub fn fragment(&self, packet: Bytes) -> Result<Vec<Bytes>> {
+    pub fn fragment(&self, packet: &Bytes) -> Result<Vec<Bytes>> {
         if packet.len() > self.max_message_size {
             return Err(NetherNetError::Protocol(format!(
                 "packet length {} exceeds maximum {}",
@@ -338,9 +338,7 @@ mod tests {
     #[test]
     fn bedrock_single_segment_round_trip() {
         let packet = Bytes::from_static(b"hello bedrock");
-        let fragments = BedrockFragmenter::default()
-            .fragment(packet.clone())
-            .unwrap();
+        let fragments = BedrockFragmenter::default().fragment(&packet).unwrap();
         assert_eq!(fragments.len(), 1);
         assert_eq!(fragments[0][0], 0);
 
@@ -351,9 +349,7 @@ mod tests {
     #[test]
     fn bedrock_large_packet_uses_decreasing_countdown() {
         let packet = Bytes::from(vec![0x5a; BEDROCK_SEGMENT_PAYLOAD * 2 + 17]);
-        let fragments = BedrockFragmenter::default()
-            .fragment(packet.clone())
-            .unwrap();
+        let fragments = BedrockFragmenter::default().fragment(&packet).unwrap();
         assert_eq!(fragments.len(), 3);
         assert_eq!(
             [fragments[0][0], fragments[1][0], fragments[2][0]],

@@ -124,16 +124,12 @@ impl WebSocketSignaling {
     /// Waits for the relay's STUN/TURN credentials before WebRTC allocation.
     pub async fn receive_credentials(&self, timeout: Duration) -> Result<RelayCredentials> {
         tokio::time::timeout(timeout, async {
-            loop {
-                match self.next_event().await? {
-                    Some(RelayEvent::Credentials(credentials)) => return Ok(credentials),
-                    Some(RelayEvent::Signal(_)) => {
-                        return Err(NetherNetError::Signaling(
-                            "received a peer signal before relay credentials".to_owned(),
-                        ));
-                    }
-                    None => return Err(NetherNetError::SessionClosed),
-                }
+            match self.next_event().await? {
+                Some(RelayEvent::Credentials(credentials)) => Ok(credentials),
+                Some(RelayEvent::Signal(_)) => Err(NetherNetError::Signaling(
+                    "received a peer signal before relay credentials".to_owned(),
+                )),
+                None => Err(NetherNetError::SessionClosed),
             }
         })
         .await
@@ -163,9 +159,8 @@ impl WebSocketSignaling {
                         .send(WebSocketMessage::Pong(payload))
                         .await?;
                 }
-                WebSocketMessage::Pong(_) => {}
+                WebSocketMessage::Pong(_) | WebSocketMessage::Frame(_) => {}
                 WebSocketMessage::Close(_) => return Ok(None),
-                WebSocketMessage::Frame(_) => {}
             }
         }
     }

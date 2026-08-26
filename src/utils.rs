@@ -9,10 +9,10 @@ const MAX_VAR_U32_BYTES: usize = 5;
 /// Encodes an unsigned 32-bit integer using Bedrock's base-128 varint format.
 pub fn put_var_u32(output: &mut BytesMut, mut value: u32) {
     while value >= 0x80 {
-        output.put_u8((value as u8 & 0x7f) | 0x80);
+        output.put_u8((value.to_le_bytes()[0] & 0x7f) | 0x80);
         value >>= 7;
     }
-    output.put_u8(value as u8);
+    output.put_u8(value.to_le_bytes()[0]);
 }
 
 /// Decodes a Bedrock unsigned varint without advancing the input.

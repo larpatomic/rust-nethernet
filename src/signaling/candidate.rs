@@ -135,14 +135,13 @@ impl IceCandidate {
             ));
         }
         let mut extensions = BTreeMap::new();
-        for pair in remaining.chunks_exact(2) {
+        for [key, value] in remaining.as_chunks::<2>().0 {
             if extensions
-                .insert(pair[0].to_owned(), pair[1].to_owned())
+                .insert((*key).to_owned(), (*value).to_owned())
                 .is_some()
             {
                 return Err(NetherNetError::Signaling(format!(
-                    "duplicate ICE candidate extension {:?}",
-                    pair[0]
+                    "duplicate ICE candidate extension {key:?}"
                 )));
             }
         }

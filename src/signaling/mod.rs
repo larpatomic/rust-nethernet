@@ -10,7 +10,7 @@ pub mod candidate;
 pub mod sdp;
 pub mod websocket;
 
-/// Canonical NetherNet signaling verb.
+/// Canonical `NetherNet` signaling verb.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MessageKind {
     Offer,
@@ -52,7 +52,7 @@ impl FromStr for MessageKind {
     }
 }
 
-/// A typed NetherNet signaling message.
+/// A typed `NetherNet` signaling message.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Message {
