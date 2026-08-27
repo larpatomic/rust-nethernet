@@ -1,0 +1,17 @@
+{
+  "name": "rust-nethernet-auth-helper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pinned Prismarine Auth runtime used by the rust-nethernet terminal UI",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "check:auth-helper": "node --check apps/ui/prismarine_auth.cjs",
+    "test": "node --test apps/ui/prismarine_auth.test.cjs"
+  },
+  "dependencies": {
+    "prismarine-auth": "3.1.1"
+  },
+  "overrides": {
+    "uuid": "11.1.1"
+  }
+}

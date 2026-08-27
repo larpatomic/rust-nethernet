@@ -2,6 +2,10 @@
 /target/
 **/*.rs.bk
 
+# Node.js authentication helper
+/node_modules/
+/.prismarine-auth/
+
 # Local configuration and secrets
 .env
 .env.*
@@ -24,4 +28,3 @@ Thumbs.db
 *.log
 *.pcap
 *.pcapng
-

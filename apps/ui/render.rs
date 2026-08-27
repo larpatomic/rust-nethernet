@@ -84,21 +84,17 @@ fn draw_auth(frame: &mut Frame<'_>, area: Rect, app: &App) {
         let status = if app.auth_busy {
             "Requesting a Microsoft device code..."
         } else {
-            "Enter your registered Microsoft public-client application ID, then press Enter."
+            "Press Enter to sign in with Microsoft. No personal client ID is required."
         };
         Text::from(vec![
             Line::from(Span::styled(
-                "OAuth public client ID",
+                "Prismarine Auth",
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             )),
             Line::default(),
-            Line::from(Span::styled(
-                format!("> {}", app.client_id_input),
-                Style::default().fg(Color::White),
-            )),
-            Line::default(),
             Line::from(status),
-            Line::from("You can prefill this with RUST_NETHERNET_CLIENT_ID."),
+            Line::from("The first login displays a URL and one-time code."),
+            Line::from("Requires Node.js 18+ and `npm install` in this repository."),
         ])
     };
     frame.render_widget(
@@ -307,7 +303,7 @@ mod tests {
     fn all_views_render_at_typical_terminal_size() {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new("client-id".to_owned());
+        let mut app = App::new();
         for screen in [Screen::Auth, Screen::Realm, Screen::Session] {
             app.screen = screen;
             terminal.draw(|frame| draw(frame, &app)).unwrap();

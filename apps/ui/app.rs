@@ -36,13 +36,12 @@ pub(crate) enum UiEvent {
 pub(crate) enum Action {
     None,
     Quit,
-    StartAuth(String),
+    StartAuth,
     JoinRealm(String),
 }
 
 pub(crate) struct App {
     pub screen: Screen,
-    pub client_id_input: String,
     pub realm_input: String,
     pub auth_busy: bool,
     pub realm_busy: bool,
@@ -61,10 +60,9 @@ pub(crate) struct App {
 }
 
 impl App {
-    pub fn new(client_id: String) -> Self {
+    pub fn new() -> Self {
         Self {
             screen: Screen::Auth,
-            client_id_input: client_id,
             realm_input: String::new(),
             auth_busy: false,
             realm_busy: false,
@@ -104,17 +102,9 @@ impl App {
             return Action::None;
         }
         match code {
-            KeyCode::Enter if !self.client_id_input.trim().is_empty() => {
+            KeyCode::Enter => {
                 self.auth_busy = true;
-                Action::StartAuth(self.client_id_input.trim().to_owned())
-            }
-            KeyCode::Backspace => {
-                self.client_id_input.pop();
-                Action::None
-            }
-            KeyCode::Char(character) => {
-                self.client_id_input.push(character);
-                Action::None
+                Action::StartAuth
             }
             KeyCode::Esc => Action::Quit,
             _ => Action::None,
@@ -238,10 +228,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auth_input_emits_start_action() {
-        let mut app = App::new("client-id".to_owned());
+    fn enter_starts_prismarine_auth() {
+        let mut app = App::new();
         let action = app.handle_auth_key(KeyCode::Enter);
-        assert!(matches!(action, Action::StartAuth(id) if id == "client-id"));
+        assert!(matches!(action, Action::StartAuth));
         assert!(app.auth_busy);
     }
 }

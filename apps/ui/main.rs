@@ -1,4 +1,5 @@
 mod app;
+mod prismarine;
 mod render;
 
 use std::{io, sync::Arc, time::Duration};
@@ -12,21 +13,17 @@ use crossterm::{
 };
 use futures_util::StreamExt;
 use ratatui::{Terminal, backend::CrosstermBackend};
-use rust_nethernet::{
-    AuthConfig, AuthFlow, NetherNetClient, NetherNetConfig, NetherNetSession, PrismarineAuth,
-    RealmsClient,
-};
+use rust_nethernet::{AuthFlow, NetherNetClient, NetherNetConfig, NetherNetSession, RealmsClient};
 use tokio::sync::mpsc;
 
-const CLIENT_ID_ENV: &str = "RUST_NETHERNET_CLIENT_ID";
+use prismarine::PrismarineAuthFlow;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let initial_client_id = std::env::var(CLIENT_ID_ENV).unwrap_or_default();
-    let mut app = App::new(initial_client_id);
+    let mut app = App::new();
     let config = NetherNetConfig::default();
     let (ui_tx, mut ui_rx) = mpsc::unbounded_channel();
-    let mut auth_flow: Option<Arc<dyn AuthFlow>> = None;
+    let mut auth_flow: Option<Arc<PrismarineAuthFlow>> = None;
 
     enable_raw_mode().context("enable terminal raw mode")?;
     let _restore = TerminalRestore;
@@ -56,8 +53,8 @@ async fn main() -> anyhow::Result<()> {
                         match app.handle_key(key) {
                             Action::None => {}
                             Action::Quit => break,
-                            Action::StartAuth(client_id) => {
-                                match start_auth(client_id, config.clone(), ui_tx.clone()) {
+                            Action::StartAuth => {
+                                match start_auth(&config, ui_tx.clone()) {
                                     Ok(flow) => auth_flow = Some(flow),
                                     Err(error) => app.apply(UiEvent::Error {
                                         stage: UiStage::Auth,
@@ -105,26 +102,29 @@ async fn main() -> anyhow::Result<()> {
 }
 
 fn start_auth(
-    client_id: String,
-    config: NetherNetConfig,
+    config: &NetherNetConfig,
     ui_tx: mpsc::UnboundedSender<UiEvent>,
-) -> anyhow::Result<Arc<dyn AuthFlow>> {
-    let auth = Arc::new(PrismarineAuth::new(AuthConfig::new(
-        client_id,
-        config.auth_cache_path,
-    ))?);
-    let flow: Arc<dyn AuthFlow> = auth.clone();
+) -> anyhow::Result<Arc<PrismarineAuthFlow>> {
+    let auth = Arc::new(PrismarineAuthFlow::discover(config)?);
     let mut prompts = auth.subscribe_device_codes();
+    let flow = auth.clone();
     tokio::spawn(async move {
-        let authentication = auth.authenticate();
+        let authentication = auth.authenticate_with_services();
         tokio::pin!(authentication);
         loop {
             tokio::select! {
                 result = &mut authentication => {
                     let event = match result {
-                        Ok(authorization) => UiEvent::Authenticated {
-                            user_hash: authorization.user_hash().to_owned(),
-                        },
+                        Ok(authorization) => {
+                            if authorization.has_minecraft_services_token() {
+                                let _ = ui_tx.send(UiEvent::Log(
+                                    "Bedrock services authorization acquired".to_owned(),
+                                ));
+                            }
+                            UiEvent::Authenticated {
+                                user_hash: authorization.user_hash().to_owned(),
+                            }
+                        }
                         Err(error) => UiEvent::Error {
                             stage: UiStage::Auth,
                             message: error.to_string(),
@@ -155,12 +155,13 @@ fn start_auth(
 fn spawn_realm_join(
     invite: String,
     config: NetherNetConfig,
-    auth: Arc<dyn AuthFlow>,
+    auth: Arc<PrismarineAuthFlow>,
     ui_tx: mpsc::UnboundedSender<UiEvent>,
 ) {
     tokio::spawn(async move {
         let result = async {
-            let realms = RealmsClient::new(&config, auth)?;
+            let realms_auth: Arc<dyn AuthFlow> = auth;
+            let realms = RealmsClient::new(&config, realms_auth)?;
             realms.resolve_and_join(&invite).await
         }
         .await;

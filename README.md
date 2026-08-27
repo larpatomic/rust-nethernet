@@ -27,6 +27,9 @@ This project is unofficial and is not affiliated with Mojang or Microsoft.
   ordering, bounded queues, cancellation, connection events, and ICE RTT.
 - Microsoft consumer device-code OAuth with refresh-token and local cache
   reuse, followed by Xbox User Token and Realms XSTS exchanges.
+- Prismarine Auth 3.1.1 as the terminal UI's default login provider, including
+  Bedrock services `MCToken` acquisition and isolated JSON IPC with redacted
+  diagnostics.
 - Bedrock Realms invite resolution, invite acceptance, join metadata, bounded
   HTTP bodies, and retry handling for transient service errors.
 - A Ratatui application with login, Realm join, and session-monitor views.
@@ -49,19 +52,27 @@ never invents credentials or sends custom bytes to a Realm server.
 ## Requirements
 
 - Rust 1.88 or newer.
-- A Microsoft Entra application registered as a public client, with personal
-  Microsoft accounts enabled and device-code flow permitted. Do not copy a
-  private Minecraft client ID. See Microsoft's
-  [device authorization grant documentation](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-device-code).
+- Node.js 18 or newer and npm when running the terminal UI. The Rust library
+  itself does not require Node.js.
 - An Xbox profile on the Microsoft account and access to the target Realm.
 
-The OAuth flow requests `XboxLive.signin offline_access`. Tokens are written to
-`.auth_cache.json` by default; that filename and common variants are excluded by
-the repository's `.gitignore`.
+The UI uses Prismarine Auth's `live` device-code flow with its published
+`MinecraftNintendoSwitch` title configuration. This avoids requiring every UI
+user to register an Entra application, but it relies on an existing Minecraft
+title identity and can be affected by upstream authentication changes. The
+dependency is pinned exactly in `package-lock.json`.
+
+Prismarine's UI token files are written beneath `.prismarine-auth/`. The native
+Rust OAuth implementation remains available through `PrismarineAuth`; it uses
+`.auth_cache.json` by default and requires a registered Microsoft public-client
+application ID. Both cache locations are excluded by `.gitignore`.
 
 ## Build and test
 
 ```bash
+npm ci
+npm run check:auth-helper
+npm test
 cargo check --all-targets
 cargo test
 cargo clippy --all-targets -- -D warnings
@@ -73,32 +84,22 @@ and TUI state tests. It does not contact production services during tests.
 
 ## Terminal application
 
-Run the UI and enter the public-client application ID on its first screen:
+Install the pinned Prismarine Auth dependency and run the UI:
 
 ```bash
+npm install
 cargo run --bin rust-nethernet-ui
 ```
 
-The ID can be prefilled from the environment.
-
-PowerShell:
-
-```powershell
-$env:RUST_NETHERNET_CLIENT_ID = "your-application-client-id"
-cargo run --bin rust-nethernet-ui
-```
-
-Bash:
-
-```bash
-export RUST_NETHERNET_CLIENT_ID="your-application-client-id"
-cargo run --bin rust-nethernet-ui
-```
+No personal OAuth client ID is required for the UI. Set
+`RUST_NETHERNET_NODE` only when the Node executable is not named `node`, or
+`RUST_NETHERNET_PRISMARINE_DIR` when dependencies are installed somewhere
+other than the repository or one of the executable's parent directories.
 
 UI controls:
 
-- Login view: type the client ID and press Enter; follow the displayed URL and
-  device code.
+- Login view: press Enter and follow the displayed Microsoft URL and device
+  code. Cached sessions normally skip the prompt on later runs.
 - Realm view: enter a raw invite code or `https://realms.gg/...` link and press
   Enter. Accepting a new invite adds the Realm to the account.
 - Monitor view: inspect the direct address, connection/channel state, ICE
@@ -108,6 +109,10 @@ UI controls:
 ## Library usage
 
 ### Authenticate and join a Realm
+
+This library example uses the standalone native Rust authenticator. Unlike the
+UI's Prismarine helper, it requires your own Microsoft public-client
+application ID with device-code flow enabled.
 
 ```no_run
 use std::sync::Arc;
